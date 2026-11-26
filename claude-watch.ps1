@@ -38,13 +38,14 @@ $Accounts = @(
 )
 # Cuenta solo de este PC: aparece unicamente si existen sus credenciales (en otro PC no se muestra).
 $GreenfieldCred = Join-Path $env:USERPROFILE ".claude-greenfield\.credentials.json"
-if (Test-Path $GreenfieldCred) { $Accounts += @{ Label = "Greenfield"; CredPath = $GreenfieldCred } }
+if (Test-Path $GreenfieldCred) { $Accounts += @{ Label = "Greenfield"; CredPath = $GreenfieldCred; Horario = @{ Dias = 1..5; Desde = 8; Hasta = 17.5; HastaViernes = 16 } } }
 # Historial local de % semanal (una fila por refresco y cuenta) para calcular el ritmo de las ultimas 24h.
 # ponytail: crece ~1 MB/ano; borrar el archivo si molesta, solo se vuelve al promedio de la semana.
 $LogPath = Join-Path $PSScriptRoot "historial.csv"
 $ReportPath = Join-Path $PSScriptRoot "reporte.html"
 $TemplatePath = Join-Path $PSScriptRoot "reporte.template.html"
 $UsageUrl  = "https://api.anthropic.com/api/oauth/usage"
+$ProfileUrl = "https://api.anthropic.com/api/oauth/profile"
 $ShowCcusage = $false  # poner $true para mostrar seccion de volumen/costo (ccusage)
 # Cada cuanto refrescar (segundos). El endpoint de /usage se bloquea si lo
 # llamas muy seguido: 30s (=120/h) gatilla bloqueos. 300s (=12/h) es seguro.
@@ -238,7 +239,14 @@ function Get-Usage {
         "anthropic-beta" = "oauth-2025-04-20"
     }
     $data  = Invoke-RestMethod -Uri $UsageUrl -Headers $headers -Method Get -TimeoutSec 15
-    return @{ data = $data; plan = $cred.claudeAiOauth.subscriptionType; tier = $cred.claudeAiOauth.rateLimitTier }
+    $plan = $cred.claudeAiOauth.subscriptionType
+    $tier = $cred.claudeAiOauth.rateLimitTier
+    try {
+        $org = (Invoke-RestMethod -Uri $ProfileUrl -Headers $headers -Method Get -TimeoutSec 15).organization
+        if ($org.rate_limit_tier) { $tier = $org.rate_limit_tier }
+        if ($org.organization_type) { $plan = $org.organization_type -replace '^claude_', '' }
+    } catch { }
+    return @{ data = $data; plan = $plan; tier = $tier }
 }
 
 function Show-AccountUsage {
