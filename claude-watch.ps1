@@ -56,12 +56,17 @@ $host.UI.RawUI.WindowTitle = "Claude Watch"
 try { $host.UI.RawUI.WindowSize = New-Object System.Management.Automation.Host.Size(64, 48) } catch {}
 
 function Draw-Bar {
-    param([double]$pct, [int]$width = 40, [string]$color = "Green")
+    param([double]$pct, [int]$width = $BarW, [string]$color = "Green", [string]$Extra = "")
     $filled = [math]::Min($width, [math]::Round($pct / 100 * $width))
     $empty  = $width - $filled
     $bar = "[" + ("#" * $filled) + ("-" * $empty) + "]"
     Write-Host $bar -ForegroundColor $color -NoNewline
-    Write-Host (" {0:0}%" -f $pct) -ForegroundColor White
+    if ($Extra) {
+        Write-Host (" {0,3:0}%" -f $pct) -ForegroundColor White -NoNewline
+        Write-Host ("  " + $Extra) -ForegroundColor Gray
+    } else {
+        Write-Host ($(if ($Compacto) { " {0,3:0}%" } else { " {0:0}%" }) -f $pct) -ForegroundColor White
+    }
 }
 
 function Get-BarColor { param([double]$pct)
@@ -175,6 +180,19 @@ function Show-WeekForecast {
         $tcur = $tnext
     }
 
+    if ($Compacto) {
+        Write-Host "  Tiempo    " -NoNewline
+        Draw-Bar -pct ($hElap / 168 * 100) -color DarkCyan
+        Write-Host "  Al reset  " -NoNewline
+        Draw-Bar -pct ([math]::Min(100, $proj)) -color $(if ($proj -ge 100) { "Red" } else { "Green" })
+        if ($hit) {
+            $h = [System.TimeZoneInfo]::ConvertTime($hit, $tz)
+            Write-Host ("  Se acaba el {0} {1}, antes del reset" -f $h.ToString("ddd dd"), $h.ToString("HH:mm")) -ForegroundColor Red
+        } else {
+            Write-Host ("  Llegas al reset con ~{0:0}% (sobra {1:0}%)" -f $proj, (100 - $proj)) -ForegroundColor Green
+        }
+        return
+    }
     Write-Host "  Tiempo    " -NoNewline
     Draw-Bar -pct ($hElap / 168 * 100) -color DarkCyan
     Write-Host "  Al reset  " -NoNewline
@@ -263,13 +281,14 @@ function Show-AccountUsage {
 
     if (-not (Test-Path $CredPath)) { return }
 
-    Write-Host ("  Cuenta: {0}" -f $Label) -ForegroundColor Magenta
+    if (-not $Compacto) { Write-Host ("  Cuenta: {0}" -f $Label) -ForegroundColor Magenta }
 
     try {
         $u = Get-Usage -Label $Label -CredPath $CredPath
         $d = $u.data
+        if ($Compacto) { Write-Host ("  {0}  ·  {1}" -f $Label, $(if ([string]$u.tier -match 'max_(\d+x)') { "max " + $Matches[1] } else { $u.plan })) -ForegroundColor Magenta }
 
-        Write-Host ("  Plan: {0}  ({1})" -f $u.plan, $u.tier) -ForegroundColor DarkCyan
+        if (-not $Compacto) { Write-Host ("  Plan: {0}  ({1})" -f $u.plan, $u.tier) -ForegroundColor DarkCyan }
 
         # Sesion (5h)
         $tier5 = [string]$u.tier
@@ -278,6 +297,16 @@ function Show-AccountUsage {
         if ($verSesion) {
             $p5   = if ($d.five_hour) { [double]$d.five_hour.utilization } else { 0 }
             $rst5 = if ($d.five_hour -and $d.five_hour.resets_at) { Get-SantiagoTime $d.five_hour.resets_at } else { $null }
+            if ($Compacto) {
+                $ex = ""
+                if ($rst5) {
+                    $rm5 = ([datetimeoffset]::Parse($d.five_hour.resets_at) - $Now).TotalMinutes
+                    $ex = $rst5.ToString("HH:mm")
+                    if ($rm5 -gt 0) { $ex += " ({0}h {1}m)" -f [math]::Floor($rm5 / 60), [math]::Floor($rm5 % 60) }
+                }
+                Write-Host "  Sesion 5h " -NoNewline
+                Draw-Bar -pct $p5 -color (Get-BarColor $p5) -Extra $ex
+            } else {
             Write-Host "  Sesion (5h)" -ForegroundColor Cyan
             Write-Host "  Uso       " -NoNewline
             Draw-Bar -pct $p5 -color (Get-BarColor $p5)
@@ -298,12 +327,19 @@ function Show-AccountUsage {
             } else {
                 Write-Host "  Sin sesion activa" -ForegroundColor Gray
             }
+            }
         }
 
         # Semana (7 dias) - todos los modelos
         if ($d.seven_day) {
             $p7   = [double]$d.seven_day.utilization
             $rst7 = Get-SantiagoTime $d.seven_day.resets_at
+            if ($Compacto) {
+                Write-Host "  Semana    " -NoNewline
+                Draw-Bar -pct $p7 -color (Get-BarColor $p7) -Extra $(if ($rst7) { $rst7.ToString("ddd dd HH:mm") } else { "" })
+                if ($rst7) { Show-WeekForecast -Label $Label -Pct $p7 -ResetIso $d.seven_day.resets_at -Now $Now -Horario $Horario -Log $u.fresh }
+                return
+            }
             Write-Host "  Semana (7 dias)" -ForegroundColor Cyan
             Write-Host "  Todos     " -NoNewline
             Draw-Bar -pct $p7 -color (Get-BarColor $p7)
@@ -333,6 +369,9 @@ function Show-AccountUsage {
 }
 
 while ($true) {
+    # Ventana baja (panel de Herdr): vista compacta que cabe sin scroll; alta: vista completa.
+    $Compacto = [Console]::WindowHeight -lt 46
+    $BarW = if ($Compacto) { 24 } else { 40 }
     Clear-Host
     Write-Host ("  Claude Code Usage  [" + (Get-Date -Format "HH:mm:ss") + "]") -ForegroundColor Yellow
     Write-Host ("=" * 62) -ForegroundColor DarkGray
