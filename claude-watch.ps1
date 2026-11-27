@@ -141,7 +141,7 @@ function Show-WeekForecast {
     $start = $reset.AddDays(-7)
     $key   = $reset.ToUniversalTime().AddMinutes(30).ToString("yyyy-MM-ddTHH")
     $nowT  = $Now.ToUnixTimeSeconds()
-    if ($Log) { try { "{0},{1},{2},{3}" -f $nowT, $Label, $key, $Pct.ToString([cultureinfo]::InvariantCulture) | Add-Content $LogPath } catch {} }
+    if ($Log) { try { "{0},{1},{2},{3}" -f $nowT, $Label, $key, $Pct.ToString([cultureinfo]::InvariantCulture) | Add-Content $LogPath -ErrorAction Stop } catch {} }
 
     $hElap = ($Now - $start).TotalHours
     $hRem  = ($reset - $Now).TotalHours
@@ -268,6 +268,8 @@ function Get-Usage {
             return @{ data = $c.data; plan = $c.plan; tier = $c.tier; fresh = $false }
         } catch { }
     }
+    # Reclama el ciclo antes de llamar: las instancias que arrancan a la vez leen el cache en vez de llamar tambien.
+    if (Test-Path $cache) { try { (Get-Item $cache).LastWriteTime = Get-Date } catch { } }
     $cred = Get-Content $CredPath -Raw | ConvertFrom-Json
     $tok  = $cred.claudeAiOauth.accessToken
     $headers = @{
@@ -282,7 +284,7 @@ function Get-Usage {
         if ($org.rate_limit_tier) { $tier = $org.rate_limit_tier }
         if ($org.organization_type) { $plan = $org.organization_type -replace '^claude_', '' }
     } catch { }
-    try { @{ data = $data; plan = $plan; tier = $tier } | ConvertTo-Json -Depth 8 -Compress | Set-Content $cache -Encoding UTF8 } catch { }
+    try { @{ data = $data; plan = $plan; tier = $tier } | ConvertTo-Json -Depth 8 -Compress | Set-Content $cache -Encoding UTF8 -ErrorAction Stop } catch { }
     return @{ data = $data; plan = $plan; tier = $tier; fresh = $true }
 }
 
