@@ -131,12 +131,12 @@ function Get-Spread {
 }
 
 function Show-WeekForecast {
-    param([string]$Label, [double]$Pct, [string]$ResetIso, [datetimeoffset]$Now, $Horario)
+    param([string]$Label, [double]$Pct, [string]$ResetIso, [datetimeoffset]$Now, $Horario, [bool]$Log = $true)
     $reset = [datetimeoffset]::Parse($ResetIso)
     $start = $reset.AddDays(-7)
     $key   = $reset.ToUniversalTime().AddMinutes(30).ToString("yyyy-MM-ddTHH")
     $nowT  = $Now.ToUnixTimeSeconds()
-    try { "{0},{1},{2},{3}" -f $nowT, $Label, $key, $Pct.ToString([cultureinfo]::InvariantCulture) | Add-Content $LogPath } catch {}
+    if ($Log) { try { "{0},{1},{2},{3}" -f $nowT, $Label, $key, $Pct.ToString([cultureinfo]::InvariantCulture) | Add-Content $LogPath } catch {} }
 
     $hElap = ($Now - $start).TotalHours
     $hRem  = ($reset - $Now).TotalHours
@@ -231,7 +231,15 @@ function Write-Report {
 }
 
 function Get-Usage {
-    param([string]$CredPath)
+    param([string]$Label, [string]$CredPath)
+    # Varias instancias (una por pestana de Herdr) comparten este cache: solo una llama a la API por ciclo.
+    $cache = Join-Path $PSScriptRoot ("cache-{0}.json" -f $Label)
+    if ((Test-Path $cache) -and (Get-Item $cache).LastWriteTime -gt (Get-Date).AddSeconds(-($RefreshSeconds - 30))) {
+        try {
+            $c = Get-Content $cache -Raw | ConvertFrom-Json
+            return @{ data = $c.data; plan = $c.plan; tier = $c.tier; fresh = $false }
+        } catch { }
+    }
     $cred = Get-Content $CredPath -Raw | ConvertFrom-Json
     $tok  = $cred.claudeAiOauth.accessToken
     $headers = @{
@@ -246,7 +254,8 @@ function Get-Usage {
         if ($org.rate_limit_tier) { $tier = $org.rate_limit_tier }
         if ($org.organization_type) { $plan = $org.organization_type -replace '^claude_', '' }
     } catch { }
-    return @{ data = $data; plan = $plan; tier = $tier }
+    try { @{ data = $data; plan = $plan; tier = $tier } | ConvertTo-Json -Depth 8 -Compress | Set-Content $cache -Encoding UTF8 } catch { }
+    return @{ data = $data; plan = $plan; tier = $tier; fresh = $true }
 }
 
 function Show-AccountUsage {
@@ -257,7 +266,7 @@ function Show-AccountUsage {
     Write-Host ("  Cuenta: {0}" -f $Label) -ForegroundColor Magenta
 
     try {
-        $u = Get-Usage -CredPath $CredPath
+        $u = Get-Usage -Label $Label -CredPath $CredPath
         $d = $u.data
 
         Write-Host ("  Plan: {0}  ({1})" -f $u.plan, $u.tier) -ForegroundColor DarkCyan
@@ -310,7 +319,7 @@ function Show-AccountUsage {
             }
             if ($rst7) {
                 Write-Host ("  Restablece: {0}" -f $rst7.ToString("ddd dd MMM HH:mm")) -ForegroundColor Gray
-                Show-WeekForecast -Label $Label -Pct $p7 -ResetIso $d.seven_day.resets_at -Now $Now -Horario $Horario
+                Show-WeekForecast -Label $Label -Pct $p7 -ResetIso $d.seven_day.resets_at -Now $Now -Horario $Horario -Log $u.fresh
             }
         }
     } catch {
@@ -366,13 +375,16 @@ while ($true) {
 
     $deadline = (Get-Date).AddSeconds($RefreshSeconds)
     # Primera línea del countdown (sin newline para poder sobreescribir con \r)
-    Write-Host ("  Actualiza en {0,3}s  (Ctrl+C salir · R recargar · I informe)" -f $RefreshSeconds) -ForegroundColor DarkGray -NoNewline
+    $cdW = [math]::Max(20, [Console]::WindowWidth - 1)
+    $cdTxt = ("  Actualiza en {0,3}s  (Ctrl+C salir · R recargar · I informe)" -f $RefreshSeconds)
+    Write-Host $cdTxt.Substring(0, [math]::Min($cdTxt.Length, $cdW)) -ForegroundColor DarkGray -NoNewline
 
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 500
         $secs = [math]::Ceiling(($deadline - (Get-Date)).TotalSeconds)
         # \r vuelve al inicio de la línea y sobreescribe sin bajar
-        Write-Host ("`r  Actualiza en {0,3}s  (Ctrl+C salir · R recargar · I informe)" -f $secs) -ForegroundColor DarkGray -NoNewline
+        $cdTxt = ("  Actualiza en {0,3}s  (Ctrl+C salir · R recargar · I informe)" -f $secs)
+        Write-Host ("`r" + $cdTxt.Substring(0, [math]::Min($cdTxt.Length, $cdW))) -ForegroundColor DarkGray -NoNewline
 
         # $host.UI.RawUI.KeyAvailable/ReadKey se cuelga bajo Windows Terminal (ConPTY) en
         # algunos casos, congelando TODO el script. [Console]::KeyAvailable es mas
