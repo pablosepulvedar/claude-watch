@@ -195,11 +195,12 @@ function Show-WeekForecast {
         $sd = Get-Spread $all ($nowT - 21 * 86400) $Horario
         $dias = @($sd.dia.Keys | Where-Object { $sd.dia[$_] -ge 0.05 } | Select-Object -Last 5)
         if ($dias) { Write-Host ("  Por día   " + (($dias | ForEach-Object { "{0} +{1}%" -f $_.Substring(0, 3), $sd.dia[$_].ToString($(if ($sd.dia[$_] -lt 1) { "0.0" } else { "0" })) }) -join "  ")) -ForegroundColor Gray }
-        $sw = Get-Spread $all $start.ToUnixTimeSeconds() $Horario
+        # Promedio de los ultimos 5 dias completos (laborales si hay horario), sin importar el reset semanal
         $today = [System.TimeZoneInfo]::ConvertTime($Now, $tz).ToString("ddd dd")
-        $first = @($sw.dia.Keys)[0]; $sum = 0.0; $n = 0
-        foreach ($dk in $sw.dia.Keys) { if ($dk -ne $first -and $dk -ne $today -and (-not $Horario -or $Horario.Dias -contains $sw.dow[$dk])) { $sum += $sw.dia[$dk]; $n++ } }
-        if ($n -gt 0 -and $sum / $n -ge 0.05) { Write-Host ("  Promedio  {0:0.0}% por día {1}" -f ($sum / $n), $(if ($Horario) { "laboral" } else { "" })) -ForegroundColor Gray }
+        $first = @($sd.dia.Keys)[0]
+        $comp = @($sd.dia.Keys | Where-Object { $_ -ne $first -and $_ -ne $today -and (-not $Horario -or $Horario.Dias -contains $sd.dow[$_]) } | Select-Object -Last 5)
+        $avg = if ($comp) { ($comp | ForEach-Object { $sd.dia[$_] } | Measure-Object -Average).Average } else { 0 }
+        if ($avg -ge 0.05) { Write-Host ("  Promedio  {0:0.0}% por día {1}(últimos {2})" -f $avg, $(if ($Horario) { "laboral " } else { "" }), $comp.Count) -ForegroundColor Gray }
         return
     }
     Write-Host "  Tiempo    " -NoNewline
