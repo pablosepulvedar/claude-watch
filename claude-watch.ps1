@@ -191,6 +191,15 @@ function Show-WeekForecast {
         } else {
             Write-Host ("  Llegas al reset con ~{0:0}% (sobra {1:0}%)" -f $proj, (100 - $proj)) -ForegroundColor Green
         }
+        # Ultimos 5 dias con uso (puede cruzar el reset) y promedio de los dias laborales completos de esta semana
+        $sd = Get-Spread $all ($nowT - 21 * 86400) $Horario
+        $dias = @($sd.dia.Keys | Where-Object { $sd.dia[$_] -ge 0.05 } | Select-Object -Last 5)
+        if ($dias) { Write-Host ("  Por día   " + (($dias | ForEach-Object { "{0} +{1}%" -f $_.Substring(0, 3), $sd.dia[$_].ToString($(if ($sd.dia[$_] -lt 1) { "0.0" } else { "0" })) }) -join "  ")) -ForegroundColor Gray }
+        $sw = Get-Spread $all $start.ToUnixTimeSeconds() $Horario
+        $today = [System.TimeZoneInfo]::ConvertTime($Now, $tz).ToString("ddd dd")
+        $first = @($sw.dia.Keys)[0]; $sum = 0.0; $n = 0
+        foreach ($dk in $sw.dia.Keys) { if ($dk -ne $first -and $dk -ne $today -and (-not $Horario -or $Horario.Dias -contains $sw.dow[$dk])) { $sum += $sw.dia[$dk]; $n++ } }
+        if ($n -gt 0 -and $sum / $n -ge 0.05) { Write-Host ("  Promedio  {0:0.0}% por día {1}" -f ($sum / $n), $(if ($Horario) { "laboral" } else { "" })) -ForegroundColor Gray }
         return
     }
     Write-Host "  Tiempo    " -NoNewline
