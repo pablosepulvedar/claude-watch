@@ -383,8 +383,9 @@ function Show-AccountUsage {
 }
 
 while ($true) {
-    # Ventana baja (panel de Herdr): vista compacta que cabe sin scroll; alta: vista completa.
-    $Compacto = [Console]::WindowHeight -lt 46
+    # Vista compacta si la completa (~14 lineas por cuenta) no cabe sin scroll.
+    $Activas = @($Accounts | Where-Object { Test-Path $_.CredPath })
+    $Compacto = [Console]::WindowHeight -lt (4 + 14 * $Activas.Count)
     $BarW = if ($Compacto) { 24 } else { 40 }
     Clear-Host
     Write-Host ("  Claude Code Usage  [" + (Get-Date -Format "HH:mm:ss") + "]") -ForegroundColor Yellow
@@ -392,7 +393,6 @@ while ($true) {
 
     # ----- Porcentajes REALES del plan (coinciden con /usage), por cuenta -----
     $now = [datetimeoffset]::UtcNow
-    $Activas = @($Accounts | Where-Object { Test-Path $_.CredPath })
     for ($i = 0; $i -lt $Activas.Count; $i++) {
         # Pausa entre cuentas para no disparar 2 requests casi simultaneos al
         # mismo endpoint (algunos rate limits cortan por rafaga corta, no solo
