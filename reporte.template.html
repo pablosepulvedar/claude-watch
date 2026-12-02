@@ -56,6 +56,8 @@
   .bars .b { flex: 1; min-width: 3px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; cursor: default; }
   .bars .b i { display: block; width: 100%; max-width: 46px; background: var(--bar); border-radius: 4px 4px 0 0; min-height: 0; }
   .bars .b:hover i { background: var(--bar-hi); }
+  .bars .b[data-day] { cursor: pointer; }
+  .bars .b.sel i { background: var(--bar-hi); outline: 2px solid var(--text-2); outline-offset: 1px; }
   .bars .b span { font-size: 11px; color: var(--text-2); margin-bottom: 3px; white-space: nowrap; }
   .bars .limit { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--limit); pointer-events: none; }
   .bars .limit em { position: absolute; right: 0; top: -18px; font-size: 11px; font-style: normal; color: var(--text-2); }
@@ -179,7 +181,7 @@ function barChart(items, opts = {}) {
   const max = Math.max(opts.min || 0, ...items.map(x => x.v)) || 1;
   const labelEvery = Math.ceil(items.length / (opts.maxLabels || 31));
   const limit = opts.limit ? `<div class="limit" style="bottom:${(opts.limit / max) * 100}%"><em>${opts.limitText}</em></div>` : "";
-  return `<div class="bars">${limit}${items.map(x => `<div class="b" data-tip="${x.tip}"><span>${opts.values && x.v > 0 ? pct(x.v) : ""}</span><i style="height:${(x.v / max) * 100}%"></i></div>`).join("")}</div>
+  return `<div class="bars">${limit}${items.map(x => `<div class="b${x.sel ? " sel" : ""}"${x.d ? ` data-day="${x.d}"` : ""} data-tip="${x.tip}"><span>${opts.values && x.v > 0 ? pct(x.v) : ""}</span><i style="height:${(x.v / max) * 100}%"></i></div>`).join("")}</div>
     <div class="xl">${items.map((x, i) => `<div>${i % labelEvery === 0 ? x.l : ""}</div>`).join("")}</div>`;
 }
 
@@ -187,6 +189,7 @@ function render() {
   seg(document.getElementById("acc"), accounts.map(a => [a, a]), "acc");
   seg(document.getElementById("per"), PERIODS.map(p => [p[0], p[1]]), "per");
   const out = document.getElementById("out");
+  out.onclick = e => { const b = e.target.closest("[data-day]"); if (b) { state.day = b.dataset.day; render(); } };
   const { rows, ev } = events(state.acc);
   if (!rows.length) { out.innerHTML = `<div class="empty">Todavía no hay datos.</div>`; return; }
   const today = local(Date.now() / 1000).day;
@@ -196,6 +199,7 @@ function render() {
   if (from < first) from = first;
   const days = daysBetween(from, today);
   const E = ev.filter(e => e.day >= from);
+  const selDay = days.includes(state.day) ? state.day : today;
 
   const byDay = Object.fromEntries(days.map(d => [d, 0]));
   const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
@@ -227,8 +231,11 @@ function render() {
     days.forEach(d => { const w = d.slice(0, 4) + "-" + Math.floor((Date.parse(d) / 864e5 + 3) / 7); (wk[w] ||= { l: dayLabel(d), v: 0, n: 0 }); wk[w].v += byDay[d]; wk[w].n++; });
     dayItems = Object.values(wk).map(w => ({ l: w.l.slice(4), v: w.v, tip: `Semana desde ${w.l}\n${pct(w.v)} en total` }));
   } else {
-    dayItems = days.map(d => ({ l: dayLabel(d).slice(0, 3) + " " + d.slice(8) + (d === today ? " (hoy)" : ""), v: byDay[d], tip: `${dayLabel(d)}\n${pct(byDay[d])} de la cuota semanal${d === today ? "\nDía en curso: suma hasta ahora" : ""}` }));
+    dayItems = days.map(d => ({ d, sel: d === selDay, l: days.length > 10 ? d.slice(8) : dayLabel(d).slice(0, 3) + " " + d.slice(8), v: byDay[d], tip: `${dayLabel(d)}${d === today ? " (hoy)" : ""}\n${pct(byDay[d])} de la cuota semanal${d === today ? "\nDía en curso: suma hasta ahora" : ""}\nClic: ver por hora` }));
   }
+  const hourItems = Array(24).fill(0);
+  E.filter(e => e.day === selDay).forEach(e => { hourItems[e.hour] += e.v; });
+  const hourHtml = `<div class="panel"><h2>Uso por hora · ${dayLabel(selDay)}${selDay === today ? " (hoy)" : ""}</h2><div class="hint">Cuánto % de la cuota semanal se gastó en cada hora de ese día. Haz clic en otra barra de «Uso por día» para cambiar el día.</div>${barChart(hourItems.map((v, h) => ({ l: String(h).padStart(2, "0"), v, tip: `${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00\n${pct(v)} de la cuota semanal` })), { values: true })}</div>`;
 
   const lvl = v => v <= 0 ? 0 : Math.min(6, 1 + Math.floor((v / hmax) * 5.999));
   const heatHtml = `<div class="heat"><div></div>${Array.from({ length: 24 }, (_, h) => `<div class="h">${h % 2 ? "" : String(h).padStart(2, "0")}</div>`).join("")}
@@ -243,7 +250,8 @@ function render() {
       <div class="card"><div class="k">Día más fuerte</div><div class="v">${total ? DOW[topDow] : "—"}</div><div class="n">${total ? pct(avgDow[topDow]) + " promedio ese día" : ""}</div></div>
       <div class="card"><div class="k">Hora más fuerte</div><div class="v">${total ? String(topHour).padStart(2, "0") + ":00" : "—"}</div><div class="n">${total ? pct(avgHour[topHour]) + " promedio por día a esa hora" : ""}</div></div>
     </div>
-    <div class="panel"><h2>${histByWeek ? "Uso por semana" : "Uso por día"}</h2><div class="hint">Cuánto % de la cuota semanal se gastó ${histByWeek ? "cada semana" : "cada día"}. Pasa el mouse por una barra para ver el detalle.</div>${barChart(dayItems, { values: dayItems.length <= 31, maxLabels: 16 })}</div>
+    <div class="panel"><h2>${histByWeek ? "Uso por semana" : "Uso por día"}</h2><div class="hint">Cuánto % de la cuota semanal se gastó ${histByWeek ? "cada semana" : "cada día"}. Pasa el mouse por una barra para ver el detalle${histByWeek ? "" : "; haz clic para ver ese día por hora"}.</div>${barChart(dayItems, { values: dayItems.length <= 31, maxLabels: 31 })}</div>
+    ${histByWeek ? "" : hourHtml}
     <div class="panel"><h2>Mapa por día de la semana y hora</h2><div class="hint">Promedio de % gastado en cada hora, por día de la semana. Más oscuro = más uso.</div>${heatHtml}</div>
     <div class="grid2">
       <div class="panel"><h2>Promedio por día de la semana</h2><div class="hint">% gastado en promedio cada ${"lunes, martes…"}</div>${barChart(avgDow.map((v, i) => ({ l: DOW[i], v, tip: `${DOW[i]}\nPromedio ${pct(v)} (${dowCount[i]} ${dowCount[i] === 1 ? "día" : "días"} en el período)` })), { values: true })}</div>
